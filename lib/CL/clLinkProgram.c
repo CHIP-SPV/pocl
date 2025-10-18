@@ -60,6 +60,16 @@ CL_API_SUFFIX__VERSION_1_2
       cl_program p = input_programs[i];
       POCL_GOTO_LABEL_ON (
           PFN_NOTIFY,
+          (p == NULL),
+          CL_INVALID_PROGRAM,
+          "clLinkProgram: input_programs[%u] is NULL\n", i);
+      POCL_GOTO_LABEL_ON (
+          PFN_NOTIFY,
+          (!IS_CL_OBJECT_VALID (p)),
+          CL_INVALID_PROGRAM,
+          "clLinkProgram: input_programs[%u] is not a valid program object\n", i);
+      POCL_GOTO_LABEL_ON (
+          PFN_NOTIFY,
           ((p->binary_type != CL_PROGRAM_BINARY_TYPE_LIBRARY)
            && (p->binary_type != CL_PROGRAM_BINARY_TYPE_COMPILED_OBJECT)),
           CL_INVALID_OPERATION,
