@@ -494,32 +494,39 @@ static bool convertAddrSpaceOperator(llvm::Function *Func, std::string &Log) {
     return true;
   }
 
+  // Collect all call instructions first to avoid iterator invalidation
+  llvm::SmallVector<llvm::CallInst *, 8> Calls;
   for (auto *U : Func->users()) {
     if (llvm::CallInst *Call = dyn_cast<llvm::CallInst>(U)) {
-      PointerType *ArgPT =
-          dyn_cast<PointerType>(Call->getArgOperand(0)->getType());
-      PointerType *RetPT =
-          dyn_cast<PointerType>(Call->getFunctionType()->getReturnType());
-      if (ArgPT == nullptr || RetPT == nullptr) {
-        Log.append("Invalid use of operator __to_{local,global,private}");
-        return false;
-      }
-      if (ArgPT->getAddressSpace() == RetPT->getAddressSpace()) {
-        Value *V = Call->getArgOperand(0);
-        Call->replaceAllUsesWith(V);
-        Call->eraseFromParent();
-      } else {
-        llvm::AddrSpaceCastInst *AsCast = new llvm::AddrSpaceCastInst(
-            Call->getArgOperand(0), Call->getFunctionType()->getReturnType(),
-            Func->getName() + ".as_cast",
+      Calls.push_back(Call);
+    }
+  }
+
+  // Now process the calls
+  for (llvm::CallInst *Call : Calls) {
+    PointerType *ArgPT =
+        dyn_cast<PointerType>(Call->getArgOperand(0)->getType());
+    PointerType *RetPT =
+        dyn_cast<PointerType>(Call->getFunctionType()->getReturnType());
+    if (ArgPT == nullptr || RetPT == nullptr) {
+      Log.append("Invalid use of operator __to_{local,global,private}");
+      return false;
+    }
+    if (ArgPT->getAddressSpace() == RetPT->getAddressSpace()) {
+      Value *V = Call->getArgOperand(0);
+      Call->replaceAllUsesWith(V);
+      Call->eraseFromParent();
+    } else {
+      llvm::AddrSpaceCastInst *AsCast = new llvm::AddrSpaceCastInst(
+          Call->getArgOperand(0), Call->getFunctionType()->getReturnType(),
+          Func->getName() + ".as_cast",
 #if LLVM_MAJOR < 20
-            Call);
+          Call);
 #else
-            Call->getIterator());
+          Call->getIterator());
 #endif
-        Call->replaceAllUsesWith(AsCast);
-        Call->eraseFromParent();
-      }
+      Call->replaceAllUsesWith(AsCast);
+      Call->eraseFromParent();
     }
   }
 
@@ -782,10 +789,14 @@ int link(llvm::Module *Program, const llvm::Module *Lib, std::string &Log,
            F->getName() != BARRIER_FUNCTION_NAME &&
            F->getName() != "__pocl_local_mem_alloca" &&
            F->getName() != "__pocl_work_group_alloca")) {
-        Log.append("Cannot find symbol ");
-        Log.append(FName.str());
-        Log.append(" in kernel library\n");
-        FoundAllUndefined = false;
+        // Check if the function will be available from the kernel library
+        Function *LibFunc = Lib->getFunction(FName);
+        if (LibFunc == nullptr || LibFunc->isDeclaration()) {
+          Log.append("Cannot find symbol ");
+          Log.append(FName.str());
+          Log.append(" in kernel library\n");
+          FoundAllUndefined = false;
+        }
       }
     }
   }
